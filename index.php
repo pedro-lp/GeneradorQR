@@ -1,59 +1,148 @@
 <?php
-require('phpqrcode/qrlib.php');
+require __DIR__ . '/vendor/autoload.php';
 
-$qrGenerado = null;
-$error = null;
+use chillerlan\QRCode\QRCode;
+use chillerlan\QRCode\QROptions;
+use chillerlan\QRCode\Common\EccLevel;
+use chillerlan\QRCode\Output\QRGdImagePNG;
 
-if (isset($_POST['generar'])) {
-    $tipo = $_POST['tipo'] ?? '';
-    $contenido = '';
+// Escapa para HTML
+function h($v)
+{
+    return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
 
+// Lee un campo POST como texto limpio
+function campo($nombre)
+{
+    $v = $_POST[$nombre] ?? '';
+    return is_string($v) ? trim($v) : '';
+}
+
+// Escapa \ ; , : " segun el formato WIFI:
+function escaparWifi($v)
+{
+    return preg_replace('/([\\\;,:"])/', '\\\\$1', $v);
+}
+
+// Escapa \ ; , y saltos de linea para VCard
+function escaparVcard($v)
+{
+    $v = str_replace(['\\', ';', ','], ['\\\\', '\;', '\\,'], $v);
+    return str_replace(["\r\n", "\r", "\n"], '\\n', $v);
+}
+
+// Teléfono valido: digitos, + ( ) - . y espacios, con al menos 7 digitos
+function telefonoValido($v)
+{
+    return preg_match('/^\+?[0-9 ()\-.]+$/', $v) === 1 && strlen(preg_replace('/\D/', '', $v)) >= 7;
+}
+
+// Deja solo +, digitos para los esquemas tel: y smsto:
+function telefonoLimpio($v)
+{
+    return preg_replace('/[^0-9+]/', '', $v);
+}
+
+// Arma el contenido del QR; devuelve [contenido, error]
+function construirContenido($tipo)
+{
     switch ($tipo) {
         case 'texto':
-            $contenido = trim($_POST['texto'] ?? '');
-            break;
+            $texto = campo('texto');
+            if ($texto === '') return [null, 'Escribe el texto.'];
+            return [$texto, null];
         case 'url':
-            $contenido = trim($_POST['url'] ?? '');
-            break;
+            $url = campo('url');
+            if (!filter_var($url, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $url)) {
+                return [null, 'Escribe una URL válida que empiece con http:// o https://.'];
+            }
+            return [$url, null];
         case 'telefono':
-            $contenido = 'tel:' . trim($_POST['telefono'] ?? '');
-            break;
+            $tel = campo('telefono');
+            if (!telefonoValido($tel)) return [null, 'Escribe un número de teléfono válido.'];
+            return ['tel:' . telefonoLimpio($tel), null];
         case 'sms':
-            $contenido = 'smsto:' . trim($_POST['telefono'] ?? '') . ':' . trim($_POST['mensaje'] ?? '');
-            break;
+            $tel = campo('tel_sms');
+            if (!telefonoValido($tel)) return [null, 'Escribe un número de teléfono válido para el SMS.'];
+            return ['smsto:' . telefonoLimpio($tel) . ':' . campo('mensaje'), null];
         case 'email':
-            $contenido = 'mailto:' . trim($_POST['email'] ?? '')
-                . '?subject=' . rawurlencode(trim($_POST['asunto'] ?? ''))
-                . '&body='    . rawurlencode(trim($_POST['cuerpo'] ?? ''));
-            break;
+            $email = campo('email');
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return [null, 'Escribe un correo electrónico válido.'];
+            return ['mailto:' . $email
+                . '?subject=' . rawurlencode(campo('asunto'))
+                . '&body=' . rawurlencode(campo('cuerpo')), null];
         case 'vcard':
-            $contenido = "BEGIN:VCARD\r\nVERSION:3.0\r\n"
-                . "FN:"  . trim($_POST['nombre']      ?? '') . "\r\n"
-                . "TEL:" . trim($_POST['tel_vcard']   ?? '') . "\r\n"
-                . "EMAIL:". trim($_POST['email_vcard']?? '') . "\r\n"
-                . "ORG:" . trim($_POST['empresa']     ?? '') . "\r\n"
-                . "END:VCARD";
-            break;
+            $nombre = campo('nombre');
+            $tel = campo('tel_vcard');
+            $email = campo('email_vcard');
+            if ($nombre === '') return [null, 'Escribe el nombre del contacto.'];
+            if ($tel === '' && $email === '') return [null, 'Escribe al menos un teléfono o un correo.'];
+            if ($tel !== '' && !telefonoValido($tel)) return [null, 'El teléfono del contacto no es válido.'];
+            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) return [null, 'El correo del contacto no es válido.'];
+            $v = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:" . escaparVcard($nombre) . "\r\n";
+            if ($tel !== '') $v .= 'TEL:' . escaparVcard($tel) . "\r\n";
+            if ($email !== '') $v .= 'EMAIL:' . escaparVcard($email) . "\r\n";
+            if (campo('empresa') !== '') $v .= 'ORG:' . escaparVcard(campo('empresa')) . "\r\n";
+            return [$v . 'END:VCARD', null];
         case 'wifi':
-            $oculto   = isset($_POST['oculto']) ? 'true' : 'false';
-            $contenido = 'WIFI:S:' . trim($_POST['ssid']       ?? '')
-                       . ';T:'    . trim($_POST['seguridad']   ?? 'WPA')
-                       . ';P:'    . trim($_POST['wifi_pass']   ?? '')
-                       . ';H:'   . $oculto . ';';
-            break;
+            $ssid = campo('ssid');
+            $seg = campo('seguridad');
+            if (!in_array($seg, ['WPA', 'WEP', 'nopass'], true)) $seg = 'WPA';
+            $pass = campo('wifi_pass');
+            if ($ssid === '') return [null, 'Escribe el nombre de la red (SSID).'];
+            if ($seg !== 'nopass' && $pass === '') return [null, 'Escribe la contraseña de la red.'];
+            $c = 'WIFI:T:' . $seg . ';S:' . escaparWifi($ssid) . ';';
+            if ($seg !== 'nopass') $c .= 'P:' . escaparWifi($pass) . ';';
+            $c .= 'H:' . (isset($_POST['oculto']) ? 'true' : 'false') . ';;';
+            return [$c, null];
     }
+    return [null, 'Tipo de QR no válido.'];
+}
 
-    if ($contenido === '') {
-        $error = 'Completa los campos antes de generar el QR.';
-    } else {
-        $dir = 'temp/';
-        if (!file_exists($dir)) mkdir($dir, 0755, true);
-        $tam = in_array((int)($_POST['tamano'] ?? 10), [5, 10, 15, 20]) ? (int)$_POST['tamano'] : 10;
-        $fileName = $dir . date('d-M-Y_H-i-s') . '_' . $tipo . '_' . $tam . '.png';
-        QRcode::png($contenido, $fileName, 'H', $tam, 1);
-        $qrGenerado = $fileName;
+// Genera el QR en memoria; devuelve data URI (o PNG binario si $binario)
+function generarQR($contenido, $tam, $binario)
+{
+    $opciones = new QROptions([
+        'eccLevel'      => EccLevel::H,
+        'scale'         => $tam,
+        'quietzoneSize' => 4,
+        'outputInterface' => QRGdImagePNG::class,
+        'outputBase64'  => !$binario,
+    ]);
+    return (new QRCode($opciones))->render($contenido);
+}
+
+$tipos = ['texto', 'url', 'telefono', 'sms', 'email', 'vcard', 'wifi'];
+$qrGenerado = null;
+$error = null;
+$tipoActual = 'texto';
+$tamActual = 10;
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['generar']) || isset($_GET['descargar']))) {
+    $tipoActual = in_array($_POST['tipo'] ?? '', $tipos, true) ? $_POST['tipo'] : 'texto';
+    $tam = (int)($_POST['tamano'] ?? 10);
+    $tamActual = in_array($tam, [5, 10, 15, 20], true) ? $tam : 10;
+    [$contenido, $error] = construirContenido($tipoActual);
+    if ($error === null && $contenido !== null) {
+        try {
+            if (isset($_GET['descargar'])) {
+                $png = generarQR($contenido, $tamActual, true);
+                header('Content-Type: image/png');
+                header('Content-Disposition: attachment; filename="qr-' . $tipoActual . '.png"');
+                header('Content-Length: ' . strlen($png));
+                header('Cache-Control: no-store');
+                echo $png;
+                exit;
+            }
+            $qrGenerado = generarQR($contenido, $tamActual, false);
+        } catch (Throwable $e) {
+            $error = 'No se pudo generar el QR (el contenido puede ser demasiado largo).';
+        }
     }
 }
+$ocultoMarcado = isset($_POST['oculto']);
+$segActual = $_POST['seguridad'] ?? 'WPA';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -61,8 +150,8 @@ if (isset($_POST['generar'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Generador de QR</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.5.3/dist/css/bootstrap.min.css"
-          integrity="sha384-TX8t27EcRE3e/ihU7zmQxVncDAy5uIKz4rEkgIXeMed4M0jlfIDPvg6uqKI2xXr2" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+          integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <style>
         body { background: linear-gradient(135deg, #e0f7fa, #e8f5e9); min-height: 100vh; }
         .card { border-radius: 16px; box-shadow: 0 4px 24px rgba(0,0,0,.10); }
@@ -82,8 +171,10 @@ if (isset($_POST['generar'])) {
 </head>
 <body>
 
-<nav class="navbar navbar-dark bg-info">
-    <span class="navbar-brand font-weight-bold">&#x25A3; Generador de Códigos QR</span>
+<nav class="navbar navbar-dark bg-info" data-bs-theme="dark">
+    <div class="container-fluid">
+        <span class="navbar-brand fw-bold">&#x25A3; Generador de Códigos QR</span>
+    </div>
 </nav>
 
 <div class="container py-4">
@@ -95,41 +186,18 @@ if (isset($_POST['generar'])) {
                 <div class="card-body">
                     <h5 class="card-title text-center mb-3">¿Qué tipo de QR deseas generar?</h5>
                     <div class="row text-center" id="selector-tipos">
+                        <?php
+                        $etiquetas = [
+                            'texto' => ['📝', 'Texto'], 'url' => ['🔗', 'URL / Link'], 'telefono' => ['📞', 'Teléfono'],
+                            'sms' => ['💬', 'SMS'], 'email' => ['📧', 'Email'], 'vcard' => ['👤', 'Contacto'], 'wifi' => ['📶', 'WiFi'],
+                        ];
+                        foreach ($etiquetas as $clave => $et): ?>
                         <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (!isset($_POST['tipo']) || $_POST['tipo']=='texto')   ? 'active':'' ?>" data-tipo="texto">
-                                <span class="icono">📝</span>Texto
+                            <div class="tipo-btn <?= $tipoActual === $clave ? 'active' : '' ?>" data-tipo="<?= h($clave) ?>">
+                                <span class="icono"><?= $et[0] ?></span><?= h($et[1]) ?>
                             </div>
                         </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='url')       ? 'active':'' ?>" data-tipo="url">
-                                <span class="icono">🔗</span>URL / Link
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='telefono')  ? 'active':'' ?>" data-tipo="telefono">
-                                <span class="icono">📞</span>Teléfono
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='sms')       ? 'active':'' ?>" data-tipo="sms">
-                                <span class="icono">💬</span>SMS
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='email')     ? 'active':'' ?>" data-tipo="email">
-                                <span class="icono">📧</span>Email
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='vcard')     ? 'active':'' ?>" data-tipo="vcard">
-                                <span class="icono">👤</span>Contacto
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-4 col-md-3 mb-3">
-                            <div class="tipo-btn <?= (isset($_POST['tipo']) && $_POST['tipo']=='wifi')      ? 'active':'' ?>" data-tipo="wifi">
-                                <span class="icono">📶</span>WiFi
-                            </div>
-                        </div>
+                        <?php endforeach; ?>
                     </div>
                 </div>
             </div>
@@ -138,141 +206,141 @@ if (isset($_POST['generar'])) {
             <div class="card mb-4">
                 <div class="card-body">
                     <?php if ($error): ?>
-                        <div class="alert alert-danger"><?= htmlspecialchars($error) ?></div>
+                        <div class="alert alert-danger"><?= h($error) ?></div>
                     <?php endif; ?>
 
                     <form method="POST" action="index.php">
-                        <input type="hidden" name="tipo" id="tipo-hidden" value="<?= htmlspecialchars($_POST['tipo'] ?? 'texto') ?>">
+                        <input type="hidden" name="tipo" id="tipo-hidden" value="<?= h($tipoActual) ?>">
 
                         <!-- TEXTO -->
-                        <div class="form-section <?= (!isset($_POST['tipo']) || $_POST['tipo']=='texto') ? 'activo':'' ?>" id="form-texto">
+                        <div class="form-section <?= $tipoActual === 'texto' ? 'activo' : '' ?>" id="form-texto">
                             <h6 class="text-info mb-3">📝 Texto libre</h6>
-                            <div class="form-group">
-                                <label>Texto</label>
+                            <div class="mb-3">
+                                <label class="form-label">Texto</label>
                                 <textarea class="form-control" name="texto" rows="3"
-                                    placeholder="Escribe cualquier texto..."><?= htmlspecialchars($_POST['texto'] ?? '') ?></textarea>
+                                    placeholder="Escribe cualquier texto..."><?= h($_POST['texto'] ?? '') ?></textarea>
                             </div>
                         </div>
 
                         <!-- URL -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='url') ? 'activo':'' ?>" id="form-url">
+                        <div class="form-section <?= $tipoActual === 'url' ? 'activo' : '' ?>" id="form-url">
                             <h6 class="text-info mb-3">🔗 URL / Link</h6>
-                            <div class="form-group">
-                                <label>Dirección web</label>
+                            <div class="mb-3">
+                                <label class="form-label">Dirección web</label>
                                 <input class="form-control" type="url" name="url"
                                     placeholder="https://ejemplo.com"
-                                    value="<?= htmlspecialchars($_POST['url'] ?? '') ?>">
+                                    value="<?= h($_POST['url'] ?? '') ?>">
                             </div>
                         </div>
 
                         <!-- TELÉFONO -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='telefono') ? 'activo':'' ?>" id="form-telefono">
+                        <div class="form-section <?= $tipoActual === 'telefono' ? 'activo' : '' ?>" id="form-telefono">
                             <h6 class="text-info mb-3">📞 Teléfono</h6>
-                            <div class="form-group">
-                                <label>Número de teléfono</label>
+                            <div class="mb-3">
+                                <label class="form-label">Número de teléfono</label>
                                 <input class="form-control" type="tel" name="telefono"
                                     placeholder="(747) 123-4567"
-                                    value="<?= htmlspecialchars($_POST['telefono'] ?? '') ?>">
+                                    value="<?= h($_POST['telefono'] ?? '') ?>">
                             </div>
                         </div>
 
                         <!-- SMS -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='sms') ? 'activo':'' ?>" id="form-sms">
+                        <div class="form-section <?= $tipoActual === 'sms' ? 'activo' : '' ?>" id="form-sms">
                             <h6 class="text-info mb-3">💬 SMS</h6>
-                            <div class="form-group">
-                                <label>Número de teléfono</label>
-                                <input class="form-control" type="tel" name="telefono"
+                            <div class="mb-3">
+                                <label class="form-label">Número de teléfono</label>
+                                <input class="form-control" type="tel" name="tel_sms"
                                     placeholder="(747) 123-4567"
-                                    value="<?= htmlspecialchars($_POST['telefono'] ?? '') ?>">
+                                    value="<?= h($_POST['tel_sms'] ?? '') ?>">
                             </div>
-                            <div class="form-group">
-                                <label>Mensaje</label>
+                            <div class="mb-3">
+                                <label class="form-label">Mensaje</label>
                                 <textarea class="form-control" name="mensaje" rows="2"
-                                    placeholder="Escribe el mensaje..."><?= htmlspecialchars($_POST['mensaje'] ?? '') ?></textarea>
+                                    placeholder="Escribe el mensaje..."><?= h($_POST['mensaje'] ?? '') ?></textarea>
                             </div>
                         </div>
 
                         <!-- EMAIL -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='email') ? 'activo':'' ?>" id="form-email">
+                        <div class="form-section <?= $tipoActual === 'email' ? 'activo' : '' ?>" id="form-email">
                             <h6 class="text-info mb-3">📧 Email</h6>
-                            <div class="form-group">
-                                <label>Correo electrónico</label>
+                            <div class="mb-3">
+                                <label class="form-label">Correo electrónico</label>
                                 <input class="form-control" type="email" name="email"
                                     placeholder="ejemplo@correo.com"
-                                    value="<?= htmlspecialchars($_POST['email'] ?? '') ?>">
+                                    value="<?= h($_POST['email'] ?? '') ?>">
                             </div>
-                            <div class="form-group">
-                                <label>Asunto</label>
+                            <div class="mb-3">
+                                <label class="form-label">Asunto</label>
                                 <input class="form-control" type="text" name="asunto"
                                     placeholder="Asunto del correo"
-                                    value="<?= htmlspecialchars($_POST['asunto'] ?? '') ?>">
+                                    value="<?= h($_POST['asunto'] ?? '') ?>">
                             </div>
-                            <div class="form-group">
-                                <label>Cuerpo del mensaje</label>
+                            <div class="mb-3">
+                                <label class="form-label">Cuerpo del mensaje</label>
                                 <textarea class="form-control" name="cuerpo" rows="2"
-                                    placeholder="Contenido del correo..."><?= htmlspecialchars($_POST['cuerpo'] ?? '') ?></textarea>
+                                    placeholder="Contenido del correo..."><?= h($_POST['cuerpo'] ?? '') ?></textarea>
                             </div>
                         </div>
 
                         <!-- VCARD -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='vcard') ? 'activo':'' ?>" id="form-vcard">
+                        <div class="form-section <?= $tipoActual === 'vcard' ? 'activo' : '' ?>" id="form-vcard">
                             <h6 class="text-info mb-3">👤 Contacto (VCard)</h6>
-                            <div class="form-row">
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Nombre completo</label>
+                            <div class="row g-3">
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Nombre completo</label>
                                     <input class="form-control" type="text" name="nombre"
                                         placeholder="Pedro López"
-                                        value="<?= htmlspecialchars($_POST['nombre'] ?? '') ?>">
+                                        value="<?= h($_POST['nombre'] ?? '') ?>">
                                 </div>
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Teléfono</label>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Teléfono</label>
                                     <input class="form-control" type="tel" name="tel_vcard"
                                         placeholder="(747) 123-4567"
-                                        value="<?= htmlspecialchars($_POST['tel_vcard'] ?? '') ?>">
+                                        value="<?= h($_POST['tel_vcard'] ?? '') ?>">
                                 </div>
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Correo electrónico</label>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Correo electrónico</label>
                                     <input class="form-control" type="email" name="email_vcard"
                                         placeholder="ejemplo@correo.com"
-                                        value="<?= htmlspecialchars($_POST['email_vcard'] ?? '') ?>">
+                                        value="<?= h($_POST['email_vcard'] ?? '') ?>">
                                 </div>
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Empresa <small class="text-muted">(opcional)</small></label>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Empresa <small class="text-muted">(opcional)</small></label>
                                     <input class="form-control" type="text" name="empresa"
                                         placeholder="Nombre de la empresa"
-                                        value="<?= htmlspecialchars($_POST['empresa'] ?? '') ?>">
+                                        value="<?= h($_POST['empresa'] ?? '') ?>">
                                 </div>
                             </div>
                         </div>
 
                         <!-- WIFI -->
-                        <div class="form-section <?= (isset($_POST['tipo']) && $_POST['tipo']=='wifi') ? 'activo':'' ?>" id="form-wifi">
+                        <div class="form-section <?= $tipoActual === 'wifi' ? 'activo' : '' ?>" id="form-wifi">
                             <h6 class="text-info mb-3">📶 WiFi</h6>
-                            <div class="form-row">
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Nombre de la red (SSID)</label>
+                            <div class="row g-3">
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Nombre de la red (SSID)</label>
                                     <input class="form-control" type="text" name="ssid"
                                         placeholder="MiRedWiFi"
-                                        value="<?= htmlspecialchars($_POST['ssid'] ?? '') ?>">
+                                        value="<?= h($_POST['ssid'] ?? '') ?>">
                                 </div>
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Contraseña</label>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Contraseña</label>
                                     <input class="form-control" type="text" name="wifi_pass"
-                                        placeholder="Contraseña"
-                                        value="<?= htmlspecialchars($_POST['wifi_pass'] ?? '') ?>">
+                                        placeholder="Contraseña" autocomplete="off"
+                                        value="<?= h($_POST['wifi_pass'] ?? '') ?>">
                                 </div>
-                                <div class="form-group col-12 col-md-6">
-                                    <label>Tipo de seguridad</label>
-                                    <select class="form-control" name="seguridad">
-                                        <option value="WPA"    <?= (($_POST['seguridad'] ?? 'WPA') == 'WPA')    ? 'selected':'' ?>>WPA / WPA2</option>
-                                        <option value="WEP"    <?= (($_POST['seguridad'] ?? '') == 'WEP')       ? 'selected':'' ?>>WEP</option>
-                                        <option value="nopass" <?= (($_POST['seguridad'] ?? '') == 'nopass')    ? 'selected':'' ?>>Sin contraseña</option>
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label">Tipo de seguridad</label>
+                                    <select class="form-select" name="seguridad">
+                                        <option value="WPA"    <?= $segActual === 'WPA'    ? 'selected' : '' ?>>WPA / WPA2</option>
+                                        <option value="WEP"    <?= $segActual === 'WEP'    ? 'selected' : '' ?>>WEP</option>
+                                        <option value="nopass" <?= $segActual === 'nopass' ? 'selected' : '' ?>>Sin contraseña</option>
                                     </select>
                                 </div>
-                                <div class="form-group col-12 col-md-6 d-flex align-items-end">
+                                <div class="col-12 col-md-6 d-flex align-items-end">
                                     <div class="form-check mb-2">
                                         <input class="form-check-input" type="checkbox" name="oculto" id="oculto"
-                                            <?= isset($_POST['oculto']) ? 'checked':'' ?>>
+                                            <?= $ocultoMarcado ? 'checked' : '' ?>>
                                         <label class="form-check-label" for="oculto">Red oculta</label>
                                     </div>
                                 </div>
@@ -280,40 +348,37 @@ if (isset($_POST['generar'])) {
                         </div>
 
                         <hr>
-                        <div class="form-row align-items-end justify-content-center">
-                            <div class="form-group col-12 col-sm-5 col-md-4">
-                                <label>Tamaño de la imagen</label>
-                                <select class="form-control" name="tamano">
-                                    <option value="5"  <?= (($_POST['tamano'] ?? '10') == '5')  ? 'selected':'' ?>>Pequeño  (5 px/módulo)</option>
-                                    <option value="10" <?= (($_POST['tamano'] ?? '10') == '10') ? 'selected':'' ?>>Mediano  (10 px/módulo)</option>
-                                    <option value="15" <?= (($_POST['tamano'] ?? '10') == '15') ? 'selected':'' ?>>Grande   (15 px/módulo)</option>
-                                    <option value="20" <?= (($_POST['tamano'] ?? '10') == '20') ? 'selected':'' ?>>Extra grande (20 px/módulo)</option>
+                        <div class="row g-3 align-items-end justify-content-center">
+                            <div class="col-12 col-sm-5 col-md-4">
+                                <label class="form-label">Tamaño de la imagen</label>
+                                <select class="form-select" name="tamano">
+                                    <option value="5"  <?= $tamActual === 5  ? 'selected' : '' ?>>Pequeño (5 px/módulo)</option>
+                                    <option value="10" <?= $tamActual === 10 ? 'selected' : '' ?>>Mediano (10 px/módulo)</option>
+                                    <option value="15" <?= $tamActual === 15 ? 'selected' : '' ?>>Grande (15 px/módulo)</option>
+                                    <option value="20" <?= $tamActual === 20 ? 'selected' : '' ?>>Extra grande (20 px/módulo)</option>
                                 </select>
                             </div>
-                            <div class="form-group col-12 col-sm-5 col-md-4 text-center">
-                                <button type="submit" name="generar" class="btn btn-info btn-lg btn-block">
+                            <div class="col-12 col-sm-5 col-md-4 text-center">
+                                <button type="submit" name="generar" class="btn btn-info btn-lg w-100">
                                     Generar QR
                                 </button>
                             </div>
                         </div>
+
+                        <?php if ($qrGenerado): ?>
+                        <div class="text-center mt-4 qr-result">
+                            <h5 class="text-success mb-3">✅ ¡QR generado!</h5>
+                            <img src="<?= h($qrGenerado) ?>" alt="Código QR generado">
+                            <div class="mt-3">
+                                <button type="submit" formaction="index.php?descargar" class="btn btn-success">
+                                    Descargar QR
+                                </button>
+                            </div>
+                        </div>
+                        <?php endif; ?>
                     </form>
                 </div>
             </div>
-
-            <!-- Resultado -->
-            <?php if ($qrGenerado): ?>
-            <div class="card mb-4 qr-result">
-                <div class="card-body text-center">
-                    <h5 class="text-success mb-3">✅ ¡QR generado!</h5>
-                    <img src="<?= htmlspecialchars($qrGenerado) ?>" alt="Código QR generado">
-                    <div class="mt-3">
-                        <a href="<?= htmlspecialchars($qrGenerado) ?>" download class="btn btn-success">
-                            Descargar QR
-                        </a>
-                    </div>
-                </div>
-            </div>
-            <?php endif; ?>
 
         </div>
     </div>
@@ -323,19 +388,14 @@ if (isset($_POST['generar'])) {
     <p>Pedro Alberto Lopez Pacheco</p>
 </footer>
 
-<script src="https://code.jquery.com/jquery-3.5.1.slim.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.5.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
     document.querySelectorAll('.tipo-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
             var tipo = this.dataset.tipo;
-            // Actualizar botones
-            document.querySelectorAll('.tipo-btn').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('.tipo-btn').forEach(function(b) { b.classList.remove('active'); });
             this.classList.add('active');
-            // Actualizar hidden input
             document.getElementById('tipo-hidden').value = tipo;
-            // Mostrar formulario correcto
-            document.querySelectorAll('.form-section').forEach(f => f.classList.remove('activo'));
+            document.querySelectorAll('.form-section').forEach(function(f) { f.classList.remove('activo'); });
             document.getElementById('form-' + tipo).classList.add('activo');
         });
     });
