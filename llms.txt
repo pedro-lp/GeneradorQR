@@ -1,0 +1,21 @@
+# Generador de QR
+
+> Generador web gratuito de códigos QR en PHP: texto, enlaces, teléfono, SMS, correo, contacto (VCard) y WiFi.
+
+Aplicación de una sola página hecha por un desarrollador independiente en México. El código QR se genera en memoria con nivel de corrección H y se muestra o se descarga como PNG; el servidor no guarda ninguna imagen ni dato.
+
+## Qué hace el sitio
+
+- Siete tipos de QR: texto libre, URL, teléfono, SMS, email, contacto (VCard) y datos de red WiFi.
+- Tamaño de imagen a elegir (5, 10, 15 o 20 píxeles por módulo).
+- Validación de los campos obligatorios de cada tipo y escape correcto de caracteres especiales (por ejemplo en SSID y contraseña WiFi).
+- Descarga del QR como archivo PNG.
+- Interfaz en español.
+
+## Enlaces públicos
+
+- [Código fuente en GitHub](https://github.com/pedro-lp/GeneradorQR): repositorio del proyecto.
+
+## English summary
+
+A free, single-page PHP web app that generates QR codes for plain text, URLs, phone numbers, SMS, email, contact cards (VCard) and WiFi credentials. QR codes are rendered in memory at error-correction level H and shown inline or downloaded as PNG; nothing is stored on the server. The interface is in Spanish. Made by an independent developer in Mexico.
