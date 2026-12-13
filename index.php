@@ -69,9 +69,10 @@ function construirContenido($tipo)
         case 'email':
             $email = campo('email');
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return [null, 'Escribe un correo electrónico válido.'];
-            return ['mailto:' . $email
-                . '?subject=' . rawurlencode(campo('asunto'))
-                . '&body=' . rawurlencode(campo('cuerpo')), null];
+            $partes = [];
+            if (campo('asunto') !== '') $partes[] = 'subject=' . rawurlencode(campo('asunto'));
+            if (campo('cuerpo') !== '') $partes[] = 'body=' . rawurlencode(campo('cuerpo'));
+            return ['mailto:' . $email . ($partes ? '?' . implode('&', $partes) : ''), null];
         case 'vcard':
             $nombre = campo('nombre');
             $tel = campo('tel_vcard');
@@ -141,6 +142,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['generar']) || isset(
         }
     }
 }
+$dimQR = null;
+if ($qrGenerado) {
+    $info = getimagesizefromstring(base64_decode(substr($qrGenerado, strpos($qrGenerado, ',') + 1)));
+    if ($info !== false) $dimQR = $info[0] . ' &times; ' . $info[1] . ' px';
+}
 $ocultoMarcado = isset($_POST['oculto']);
 $segActual = $_POST['seguridad'] ?? 'WPA';
 ?>
@@ -163,7 +169,7 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
         .tipo-btn:hover  { border-color: #17a2b8; background: #e0f7fa; }
         .tipo-btn.active { border-color: #17a2b8; background: #17a2b8; color: #fff; }
         .tipo-btn .icono { font-size: 2rem; display: block; }
-        .qr-result img   { max-width: 260px; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
+        .qr-result img   { max-width: 100%; border-radius: 12px; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
         footer { background: #000; color: #fff; padding: 12px 24px; text-align: center; font-size: 14px; }
         .form-section { display: none; }
         .form-section.activo { display: block; }
@@ -209,7 +215,7 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
                         <div class="alert alert-danger"><?= h($error) ?></div>
                     <?php endif; ?>
 
-                    <form method="POST" action="index.php">
+                    <form method="POST" action="index.php" novalidate>
                         <input type="hidden" name="tipo" id="tipo-hidden" value="<?= h($tipoActual) ?>">
 
                         <!-- TEXTO -->
@@ -369,6 +375,7 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
                         <div class="text-center mt-4 qr-result">
                             <h5 class="text-success mb-3">✅ ¡QR generado!</h5>
                             <img src="<?= h($qrGenerado) ?>" alt="Código QR generado">
+                            <?php if ($dimQR): ?><div class="text-muted small mt-2"><?= $dimQR ?></div><?php endif; ?>
                             <div class="mt-3">
                                 <button type="submit" formaction="index.php?descargar" class="btn btn-success">
                                     Descargar QR
@@ -399,6 +406,21 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
             document.getElementById('form-' + tipo).classList.add('activo');
         });
     });
+    // El QR mostrado deja de valer al cambiar tipo o datos: se oculta para que Descargar no baje otro distinto
+    function ocultarResultado() {
+        var r = document.querySelector('.qr-result');
+        if (r) r.style.display = 'none';
+    }
+    document.querySelectorAll('.tipo-btn').forEach(function(b) { b.addEventListener('click', ocultarResultado); });
+    document.querySelector('form').addEventListener('input', ocultarResultado);
+    document.querySelector('form').addEventListener('change', ocultarResultado);
+    // Sin contraseña: el campo se desactiva para que no parezca que se usa
+    var segSelect = document.querySelector('select[name="seguridad"]');
+    function ajustarClaveWifi() {
+        document.querySelector('input[name="wifi_pass"]').disabled = (segSelect.value === 'nopass');
+    }
+    segSelect.addEventListener('change', ajustarClaveWifi);
+    ajustarClaveWifi();
 </script>
 </body>
 </html>
