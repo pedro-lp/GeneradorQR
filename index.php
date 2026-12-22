@@ -44,6 +44,45 @@ function telefonoLimpio($v)
     return preg_replace('/[^0-9+]/', '', $v);
 }
 
+// Idioma del aviso de clave WiFi segun el navegador: es (por defecto), en o pt
+function idiomaNavegador()
+{
+    $al = strtolower($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '');
+    if (preg_match('/^\s*(en|pt|es)/', $al, $m)) return $m[1];
+    return 'es';
+}
+
+// Avisos de largo de clave WiFi en es/en/pt
+function mensajeClaveWifi($seg)
+{
+    $m = [
+        'WPA' => [
+            'es' => 'La contraseña WPA/WPA2/WPA3 debe tener entre 8 y 63 caracteres.',
+            'en' => 'The WPA/WPA2/WPA3 password must be between 8 and 63 characters.',
+            'pt' => 'A senha WPA/WPA2/WPA3 deve ter entre 8 e 63 caracteres.',
+        ],
+        'WEP' => [
+            'es' => 'La clave WEP debe tener 5 o 13 caracteres ASCII, o 10 o 26 caracteres hexadecimales.',
+            'en' => 'The WEP key must be 5 or 13 ASCII characters, or 10 or 26 hexadecimal characters.',
+            'pt' => 'A chave WEP deve ter 5 ou 13 caracteres ASCII, ou 10 ou 26 caracteres hexadecimais.',
+        ],
+    ];
+    return $m[$seg][idiomaNavegador()];
+}
+
+// Largo de clave segun el estandar: WPA 8-63; WEP 5/13 ASCII o 10/26 hex
+function claveWifiValida($seg, $pass)
+{
+    if ($seg === 'WPA') {
+        $n = mb_strlen($pass, 'UTF-8');
+        return $n >= 8 && $n <= 63;
+    }
+    $n = strlen($pass);
+    if (preg_match('/^[\x20-\x7E]+$/', $pass) !== 1) return false;
+    if ($n === 5 || $n === 13) return true;
+    return ($n === 10 || $n === 26) && ctype_xdigit($pass);
+}
+
 // Arma el contenido del QR; devuelve [contenido, error]
 function construirContenido($tipo)
 {
@@ -93,6 +132,7 @@ function construirContenido($tipo)
             $pass = campo('wifi_pass');
             if ($ssid === '') return [null, 'Escribe el nombre de la red (SSID).'];
             if ($seg !== 'nopass' && $pass === '') return [null, 'Escribe la contraseña de la red.'];
+            if ($seg !== 'nopass' && !claveWifiValida($seg, $pass)) return [null, mensajeClaveWifi($seg)];
             $c = 'WIFI:T:' . $seg . ';S:' . escaparWifi($ssid) . ';';
             if ($seg !== 'nopass') $c .= 'P:' . escaparWifi($pass) . ';';
             $c .= 'H:' . (isset($_POST['oculto']) ? 'true' : 'false') . ';;';
@@ -111,7 +151,11 @@ function generarQR($contenido, $tam, $binario)
         'outputInterface' => QRGdImagePNG::class,
         'outputBase64'  => !$binario,
     ]);
-    return (new QRCode($opciones))->render($contenido);
+    // Con acentos o ñ se fuerza UTF-8 (ECI 26) para que todos los lectores lo lean igual; el ASCII va sin ECI
+    if (preg_match('/^[\x00-\x7F]*$/', $contenido) === 1) return (new QRCode($opciones))->render($contenido);
+    $qr = new QRCode($opciones);
+    $qr->addEciSegment(26, $contenido);
+    return $qr->render();
 }
 
 $tipos = ['texto', 'url', 'telefono', 'sms', 'email', 'vcard', 'wifi'];
