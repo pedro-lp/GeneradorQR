@@ -49,7 +49,7 @@ $validos = [
     'email'    => [['email' => 'a@b.com', 'asunto' => 'Hi', 'cuerpo' => 'x y'], 'mailto:a@b.com?subject=Hi&body=x%20y'],
     'vcard'    => [['nombre' => 'Ana; Perez', 'tel_vcard' => '7471234567', 'email_vcard' => 'a@b.com', 'empresa' => 'X'],
                    "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\; Perez\r\nTEL:7471234567\r\nEMAIL:a@b.com\r\nORG:X\r\nEND:VCARD"],
-    'wifi'     => [['ssid' => 'Mi;Red', 'wifi_pass' => 'a:b', 'seguridad' => 'WPA'], 'WIFI:T:WPA;S:Mi\;Red;P:a\\:b;H:false;;'],
+    'wifi'     => [['ssid' => 'Mi;Red', 'wifi_pass' => 'a:b12345', 'seguridad' => 'WPA'], 'WIFI:T:WPA;S:Mi\;Red;P:a\\:b12345;H:false;;'],
 ];
 foreach ($validos as $tipo => [$post, $esperado]) {
     $html = ejecutar($post + ['generar' => '1', 'tipo' => $tipo]);
@@ -69,6 +69,42 @@ if ($zbar !== '' && pngDe($html) !== null) {
 $html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => 'nopass', 'wifi_pass' => 'ignorada', 'oculto' => 'on']);
 if ($zbar !== '' && pngDe($html) !== null) {
     verificar('wifi nopass oculta', decodificar(pngDe($html)) === 'WIFI:T:nopass;S:Red;H:true;;');
+}
+
+// Wifi: largo de la clave segun el estandar (WPA 8-63; WEP 5 o 13 ASCII, 10 o 26 hex)
+$claves = [
+    'WPA 7 (corta)'        => ['WPA', str_repeat('a', 7), false],
+    'WPA 8'                => ['WPA', str_repeat('a', 8), true],
+    'WPA 63'               => ['WPA', str_repeat('a', 63), true],
+    'WPA 64 (larga)'       => ['WPA', str_repeat('a', 64), false],
+    'WEP 4'                => ['WEP', 'abcd', false],
+    'WEP 5 ascii'          => ['WEP', 'abcde', true],
+    'WEP 13 ascii'         => ['WEP', 'abcdefghijklm', true],
+    'WEP 10 hex'           => ['WEP', '0123456789', true],
+    'WEP 26 hex'           => ['WEP', 'abcdef0123456789ABCDEF0123', true],
+    'WEP 10 no hex'        => ['WEP', 'abcdefghij', false],
+    'WEP 6'                => ['WEP', 'abcdef', false],
+    'WEP 5 con acento'     => ['WEP', 'caf' . "\u{e9}" . 'x', false],
+];
+foreach ($claves as $nombre => [$seg, $clave, $ok]) {
+    $html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => $seg, 'wifi_pass' => $clave]);
+    verificar("wifi clave $nombre: " . ($ok ? 'acepta' : 'rechaza'), $ok ? (pngDe($html) !== null && error($html) === null) : (pngDe($html) === null && error($html) !== null));
+}
+$html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => 'WPA', 'wifi_pass' => 'corta']);
+verificar('wifi clave corta: mensaje es', strpos((string)error($html), '8 y 63') !== false);
+$html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => 'WPA', 'wifi_pass' => 'corta', 'lang' => 'en-US,en;q=0.9']);
+verificar('wifi clave corta: mensaje en', strpos((string)error($html), 'between 8 and 63') !== false);
+$html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => 'WPA', 'wifi_pass' => 'corta', 'lang' => 'pt-BR,pt;q=0.9']);
+verificar('wifi clave corta: mensaje pt', strpos((string)error($html), 'entre 8 e 63') !== false);
+$html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => 'Red', 'seguridad' => 'WEP', 'wifi_pass' => 'abcdef']);
+verificar('wifi WEP: mensaje menciona 5 o 13', strpos((string)error($html), '5 o 13') !== false);
+
+// Acentos y ene: el QR debe leerse igual (UTF-8 con ECI 26) en todos los lectores
+if ($zbar !== '') {
+    $html = ejecutar(['generar' => '1', 'tipo' => 'wifi', 'ssid' => "Caf\u{e9} \u{d1}andú", 'seguridad' => 'WPA', 'wifi_pass' => "contrase\u{f1}a-\u{e1}\u{e9}\u{ed}"]);
+    verificar('wifi con acentos y ene: contenido UTF-8', pngDe($html) !== null && decodificar(pngDe($html)) === "WIFI:T:WPA;S:Caf\u{e9} \u{d1}and\u{fa};P:contrase\u{f1}a-\u{e1}\u{e9}\u{ed};H:false;;");
+    $html = ejecutar(['generar' => '1', 'tipo' => 'texto', 'texto' => "Caf\u{e9} \u{d1}and\u{fa}"]);
+    verificar('texto con acentos y ene: contenido UTF-8', pngDe($html) !== null && decodificar(pngDe($html)) === "Caf\u{e9} \u{d1}and\u{fa}");
 }
 
 // Entradas invalidas: tipo => post
@@ -104,7 +140,7 @@ foreach ([5 => 165, 10 => 330, 15 => 495, 20 => 660] as $tam => $px) {
     verificar("tamano $tam: la pantalla indica {$px} x {$px}", strpos($html, "$px &times; $px px") !== false);
     verificar("tamano $tam: descargar igual a mostrar", ejecutar($post, true) === $png);
 }
-$post = ['tipo' => 'wifi', 'ssid' => 'R', 'wifi_pass' => 'p', 'seguridad' => 'WPA'];
+$post = ['tipo' => 'wifi', 'ssid' => 'R', 'wifi_pass' => 'clave1234', 'seguridad' => 'WPA'];
 verificar('descargar wifi igual a mostrar', ejecutar($post, true) === pngDe(ejecutar($post + ['generar' => '1'])));
 
 // Pagina: sin validacion del navegador en campos ocultos; el resultado se oculta al cambiar datos
