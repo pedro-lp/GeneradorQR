@@ -146,8 +146,26 @@ verificar('descargar wifi igual a mostrar', ejecutar($post, true) === pngDe(ejec
 // Pagina: sin validacion del navegador en campos ocultos; el resultado se oculta al cambiar datos
 $html = ejecutar(['generar' => '1', 'tipo' => 'texto', 'texto' => 'x']);
 verificar('formulario con novalidate', strpos($html, '<form method="POST" action="index.php" novalidate>') !== false);
-verificar('el QR se oculta al cambiar tipo o datos', strpos($html, "querySelector('.qr-result')") !== false);
+verificar('el QR se oculta al cambiar tipo o datos', strpos($html, "'.qr-result") !== false);
 verificar('la imagen no se encoge distinto al tamano elegido', strpos($html, 'max-width: 260px') === false);
+
+// Al cambiar tipo o datos no debe quedar ni QR viejo ni mensaje de error viejo
+verificar('el error viejo tambien se oculta al cambiar tipo o datos', strpos($html, "querySelectorAll('.qr-result, .alert-danger')") !== false);
+
+// SEO: titulo, descripcion, idioma, canonical, Open Graph, JSON-LD y archivos para buscadores
+verificar('seo: lang es', strpos($html, '<html lang="es">') !== false);
+verificar('seo: title descriptivo', strpos($html, '<title>Generador de códigos QR gratis: texto, URL, WiFi, contacto y más</title>') !== false);
+verificar('seo: meta description', preg_match('#<meta name="description" content="[^"]{60,}">#u', $html) === 1);
+verificar('seo: canonical', strpos($html, '<link rel="canonical" href="https://generadorqr.pedrodev.uk/">') !== false);
+verificar('seo: Open Graph', strpos($html, 'property="og:title"') !== false && strpos($html, 'property="og:url" content="https://generadorqr.pedrodev.uk/"') !== false && strpos($html, 'property="og:description"') !== false);
+verificar('seo: un solo h1', substr_count($html, '<h1') === 1);
+preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $mj);
+$ld = json_decode($mj[1] ?? '', true);
+verificar('seo: JSON-LD WebApplication gratis en es', is_array($ld) && $ld['@type'] === 'WebApplication' && $ld['url'] === 'https://generadorqr.pedrodev.uk/' && $ld['inLanguage'] === 'es' && (string)$ld['offers']['price'] === '0' && !empty($ld['name']));
+$robots = (string)@file_get_contents(__DIR__ . '/../robots.txt');
+verificar('seo: robots.txt con Allow y Sitemap', strpos($robots, 'Allow: /') !== false && strpos($robots, 'Sitemap: https://generadorqr.pedrodev.uk/sitemap.xml') !== false);
+$sitemap = (string)@file_get_contents(__DIR__ . '/../sitemap.xml');
+verificar('seo: sitemap.xml con la pagina principal', strpos($sitemap, '<loc>https://generadorqr.pedrodev.uk/</loc>') !== false && @simplexml_load_string($sitemap) !== false);
 
 echo $fallos === 0 ? "Todas las pruebas pasaron ($total)\n" : "$fallos de $total pruebas fallaron\n";
 exit($fallos === 0 ? 0 : 1);

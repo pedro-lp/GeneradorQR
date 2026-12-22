@@ -199,7 +199,28 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Generador de QR</title>
+    <title>Generador de códigos QR gratis: texto, URL, WiFi, contacto y más</title>
+    <meta name="description" content="Genera códigos QR gratis en línea: texto, enlaces web, teléfono, SMS, correo, contacto (VCard) y WiFi. Elige el tamaño y descarga la imagen PNG sin registrarte.">
+    <link rel="canonical" href="https://generadorqr.pedrodev.uk/">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="es_MX">
+    <meta property="og:site_name" content="Generador de códigos QR">
+    <meta property="og:title" content="Generador de códigos QR gratis: texto, URL, WiFi, contacto y más">
+    <meta property="og:description" content="Genera códigos QR gratis en línea: texto, enlaces web, teléfono, SMS, correo, contacto (VCard) y WiFi. Descarga la imagen PNG.">
+    <meta property="og:url" content="https://generadorqr.pedrodev.uk/">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Generador de códigos QR",
+        "url": "https://generadorqr.pedrodev.uk/",
+        "description": "Genera códigos QR gratis de texto, URL, teléfono, SMS, correo, contacto y WiFi, y descárgalos en PNG.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Cualquiera (navegador web)",
+        "inLanguage": "es",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "MXN" }
+    }
+    </script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
           integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <style>
@@ -223,7 +244,7 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
 
 <nav class="navbar navbar-dark bg-info" data-bs-theme="dark">
     <div class="container-fluid">
-        <span class="navbar-brand fw-bold">&#x25A3; Generador de Códigos QR</span>
+        <h1 class="navbar-brand fw-bold mb-0">&#x25A3; Generador de Códigos QR</h1>
     </div>
 </nav>
 
@@ -450,10 +471,9 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
             document.getElementById('form-' + tipo).classList.add('activo');
         });
     });
-    // El QR mostrado deja de valer al cambiar tipo o datos: se oculta para que Descargar no baje otro distinto
+    // El QR mostrado y el error viejo dejan de valer al cambiar tipo o datos: se ocultan (Descargar no baja otro distinto)
     function ocultarResultado() {
-        var r = document.querySelector('.qr-result');
-        if (r) r.style.display = 'none';
+        document.querySelectorAll('.qr-result, .alert-danger').forEach(function(r) { r.style.display = 'none'; });
     }
     document.querySelectorAll('.tipo-btn').forEach(function(b) { b.addEventListener('click', ocultarResultado); });
     document.querySelector('form').addEventListener('input', ocultarResultado);
