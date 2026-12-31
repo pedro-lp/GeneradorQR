@@ -5,6 +5,7 @@ use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
 use chillerlan\QRCode\Common\EccLevel;
 use chillerlan\QRCode\Output\QRGdImagePNG;
+use chillerlan\QRCode\Output\QRMarkupSVG;
 
 // Escapa para HTML
 function h($v)
@@ -142,6 +143,21 @@ function construirContenido($tipo)
 }
 
 // Genera el QR en memoria; devuelve data URI (o PNG binario si $binario)
+function generarSVG($contenido)
+{
+    $opciones = new QROptions([
+        'eccLevel'      => EccLevel::H,
+        'quietzoneSize' => 4,
+        'outputInterface' => QRMarkupSVG::class,
+        'outputBase64' => false,
+        'svgViewBoxSize' => 0,
+    ]);
+    if (preg_match('/^[\x00-\x7F]*$/', $contenido) === 1) return (new QRCode($opciones))->render($contenido);
+    $qr = new QRCode($opciones);
+    $qr->addEciSegment(26, $contenido);
+    return $qr->render();
+}
+
 function generarQR($contenido, $tam, $binario)
 {
     $opciones = new QROptions([
@@ -167,10 +183,18 @@ $tamActual = 10;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['generar']) || isset($_GET['descargar']))) {
     $tipoActual = in_array($_POST['tipo'] ?? '', $tipos, true) ? $_POST['tipo'] : 'texto';
     $tam = (int)($_POST['tamano'] ?? 10);
-    $tamActual = in_array($tam, [5, 10, 15, 20], true) ? $tam : 10;
+    $tamActual = in_array($tam, [5, 10, 15, 20, 30], true) ? $tam : 10;
     [$contenido, $error] = construirContenido($tipoActual);
     if ($error === null && $contenido !== null) {
         try {
+            if (isset($_GET['descargar']) && ($_POST['tamano'] ?? '') === 'svg') {
+                $svg = generarSVG($contenido);
+                header('Content-Type: image/svg+xml');
+                header('Content-Disposition: attachment; filename="qr-' . $tipoActual . '.svg"');
+                header('Cache-Control: no-store');
+                echo $svg;
+                exit;
+            }
             if (isset($_GET['descargar'])) {
                 $png = generarQR($contenido, $tamActual, true);
                 header('Content-Type: image/png');
@@ -427,6 +451,8 @@ $segActual = $_POST['seguridad'] ?? 'WPA';
                                     <option value="10" <?= $tamActual === 10 ? 'selected' : '' ?>>Mediano (10 px/módulo)</option>
                                     <option value="15" <?= $tamActual === 15 ? 'selected' : '' ?>>Grande (15 px/módulo)</option>
                                     <option value="20" <?= $tamActual === 20 ? 'selected' : '' ?>>Extra grande (20 px/módulo)</option>
+                                    <option value="30" <?= $tamActual === 30 ? 'selected' : '' ?>>Redes sociales (≈1000 px)</option>
+                                    <option value="svg">Lona o impresión grande (SVG vectorial, sin perder calidad)</option>
                                 </select>
                             </div>
                             <div class="col-12 col-sm-5 col-md-4 text-center">
